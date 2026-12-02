@@ -969,15 +969,23 @@ class RindApp(App):
             return
         cmd: Optional[list] = None
         terminal = False
+        gui = launcher.has_display()
         if spec is None:
             remembered = openwith.recall(ext) if ext else None
             resolved = openwith.resolve(remembered, path) if remembered else None
-            if resolved:
+            # Without a display (e.g. over SSH) a remembered desktop app can't open a window.
+            if resolved and (gui or resolved[1] or launcher.needs_terminal(resolved[0])):
                 cmd, terminal = resolved
             else:
                 spec = self.default_opener
+                if not gui:
+                    self._open_without_display(path)
+                    return
         if cmd is None:
             if spec is None:
+                if not gui:
+                    self._open_without_display(path)
+                    return
                 self._start(launcher.system_open_candidates(path), path.name)
                 return
             else:
@@ -988,15 +996,47 @@ class RindApp(App):
                 cmd, terminal = built
         self._launch(cmd, terminal, path.name)
 
+    def _open_without_display(self, path: Path) -> None:
+        """No graphical session (SSH, a console): text goes to a terminal editor."""
+        editor = launcher.terminal_editor()
+        if editor and openwith.is_text(path):
+            self._run_in_terminal(editor + [str(path)])
+        elif not editor:
+            self.notify("No graphical display here, and no terminal editor found. Set $EDITOR "
+                        "(or install nano), or press o to choose a program.", severity="error", timeout=10)
+        else:
+            self.notify(f"No graphical display here (over SSH?), so {path.name} can't open in a desktop "
+                        "app. Press o to choose a terminal program.", severity="warning", timeout=10)
+
     def _launch(self, cmd: list, terminal: bool, label: str = "") -> None:
-        if terminal:
-            try:
-                with self.suspend():
-                    subprocess.run(cmd)
-            except OSError as e:
-                self.notify(f"Could not run {cmd[0]}: {e.strerror}", severity="error")
+        # Terminal programs, and anything at all when there is no display, run in rind's own terminal
+        # so they get the keyboard and screen and their errors can be read.
+        if terminal or launcher.needs_terminal(cmd) or not launcher.has_display():
+            self._run_in_terminal(cmd)
             return
         self._start([launcher.wrap(cmd)], label or Path(cmd[-1]).name)
+
+    def _run_in_terminal(self, cmd: list) -> None:
+        """Hand the screen to a program until it exits; pause to show its error if it fails."""
+        error = ""
+        try:
+            with self.suspend():
+                try:
+                    rc = subprocess.run(launcher.wrap(cmd), cwd=self.cwd if self.cwd.is_dir() else None).returncode
+                except OSError as e:
+                    rc, error = -1, f"Could not run {cmd[0]}: {e.strerror or e}"
+                if rc > 0:
+                    print(f"\n[{cmd[0]} exited with status {rc}]  Press Enter to return to rind", flush=True)
+                    try:
+                        input()
+                    except (EOFError, KeyboardInterrupt):
+                        pass
+        except Exception as e:  # noqa: BLE001  (e.g. a terminal that can't be suspended)
+            error = error or f"Could not run {cmd[0]} here: {e}"
+        if error:
+            self.notify(error, severity="error", timeout=10)
+        self.refresh_listing()
+        self.schedule_git()
 
     def _start(self, candidates: list, what: str) -> None:
         """Run the first working command in the background and say so if none of them worked."""
@@ -2647,7 +2687,7 @@ class RindApp(App):
             if kind == "default":
                 self._start(launcher.system_open_candidates(path), path.name)
                 return
-            spec = {"desktop": value} if kind == "desktop" else {"cmd": value}
+            spec = {"desktop": value} if kind == "desktop" else value
             resolved = openwith.resolve(spec, path)
             if not resolved:
                 self.notify("That application is no longer installed", severity="error")

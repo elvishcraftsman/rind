@@ -4,6 +4,7 @@ from __future__ import annotations
 import mimetypes
 import os
 import pwd
+import shlex
 import grp
 import stat
 from datetime import datetime
@@ -21,7 +22,7 @@ from textual.widgets.option_list import Option
 
 from .fileops import Job, human, is_real_dir, path_size
 from .search import find_files
-from . import places
+from . import launcher, places
 
 
 class MenuScreen(ModalScreen[Optional[str]]):
@@ -366,7 +367,7 @@ class InfoScreen(ModalScreen[None]):
 
 class OpenWithScreen(ModalScreen[Optional[tuple]]):
     """Choose an application for a file. Returns (kind, value, remember):
-    ("desktop", app id), ("cmd", command text) or ("default", None)."""
+    ("desktop", app id), ("cmd", {"cmd": text, "terminal": bool}) or ("default", None)."""
 
     BINDINGS = [Binding("escape", "close", show=False)]
 
@@ -383,6 +384,7 @@ class OpenWithScreen(ModalScreen[Optional[tuple]]):
             opts.append(Option(Text("Default application (system)"), id="default"))
             yield OptionList(*opts, id="owlist")
             yield Input(placeholder="…or type a command ({} = the file), then Enter", id="owcmd")
+            yield Checkbox("Command runs in the terminal (editors like fresh, nano, vim)", id="owterm")
             if ext:
                 yield Checkbox(f"Always use this for .{ext} files", id="remember")
             with Horizontal(id="dialog-buttons"):
@@ -407,10 +409,24 @@ class OpenWithScreen(ModalScreen[Optional[tuple]]):
         else:
             self.dismiss(("desktop", oid[4:], self._remember()))
 
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id != "owcmd":
+            return
+        try:
+            words = shlex.split(event.value)
+        except ValueError:
+            return
+        if launcher.needs_terminal(words) or (words and not launcher.has_display()):
+            self.query_one("#owterm", Checkbox).value = True
+
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
-        if event.value.strip():
-            self.dismiss(("cmd", event.value.strip(), self._remember()))
+        text = event.value.strip()
+        if text:
+            spec = {"cmd": text}
+            if self.query_one("#owterm", Checkbox).value:
+                spec["terminal"] = True
+            self.dismiss(("cmd", spec, self._remember()))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()

@@ -248,7 +248,9 @@ Quit with `q`, `Shift+Q` (without changing your shell's folder, see above) or `C
 
 - **tmux**: enable the mouse with `set -g mouse on`.
 - **SSH**: works as usual. Mouse support depends on your local terminal, and "Copy
-  path" uses OSC 52, which the terminal must allow.
+  path" uses OSC 52, which the terminal must allow. With no graphical display, text files
+  open in your terminal editor (`$EDITOR`, else fresh, micro, nano, nvim, vim or vi); for
+  other files, press `o` and pick or type a terminal program.
 - **Selecting text with the terminal's own selection**: hold `Shift` while dragging.
 - **Right-click does nothing**: some terminals keep it for their own menu. Use `m`
   (or `Menu` / `Shift+F10`) for the same menu from the keyboard.
@@ -529,7 +531,10 @@ the file, built from the system's `.desktop` files: your defaults from `mimeapps
 then the rest by name, then *Default application*. You can also type a command (`{}` = the
 file). Tick *Always use this for .ext files* to remember the choice (stored in
 `~/.local/state/rind/openwith.json`, not in your config). Terminal applications run in rind's
-terminal and return when they exit.
+terminal and return when they exit. For a typed command, tick *Command runs in the terminal*;
+it ticks itself for known terminal programs (fresh, nano, vim, nvim, micro, hx, less, your
+`$EDITOR`…), so `fresh {}` just works. If a terminal program fails, rind shows its exit status
+and waits for Enter so you can read the error.
 
 If a file doesn't open, rind now tells you why: it waits a moment, and if the program exits with
 an error, the notification shows its exit code and message (for example `xdg-open exited with 3`
@@ -699,7 +704,8 @@ default = "xdg-open"
 pdf = "evince"
 
 # Terminal programs need terminal = true: rind pauses, hands the screen over,
-# and comes back when the program exits.
+# and comes back when the program exits. (Known editors and pagers, and your
+# $EDITOR, are detected without it.)
 py   = { cmd = "nvim {}", terminal = true }
 
 # {} marks where the file goes; without it the path is added as the last argument.

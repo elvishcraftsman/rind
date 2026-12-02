@@ -97,6 +97,43 @@ def launch(candidates: list[list[str]], done: Callable[[bool, str], None], wait:
     threading.Thread(target=work, daemon=True).start()
 
 
+def has_display() -> bool:
+    """True when graphical programs can open windows (false over plain SSH or on a console)."""
+    return bool(os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"))
+
+
+# Programs that need a terminal: started detached (no keyboard, no screen) they exit at once.
+TERMINAL_PROGRAMS = frozenset((
+    "fresh", "vi", "vim", "nvim", "view", "vimdiff", "nano", "pico", "micro", "hx", "helix", "kak",
+    "joe", "jed", "ne", "mcedit", "mg", "zile", "amp", "less", "more", "most", "bat", "batcat",
+    "w3m", "lynx", "links", "elinks", "mc", "ranger", "nnn", "lf", "yazi", "htop", "btop", "top",
+    "man", "tig", "lazygit", "vd", "visidata", "sc-im", "glow", "mutt", "neomutt", "sqlite3",
+))
+
+
+def needs_terminal(argv: list[str]) -> bool:
+    """Guess whether this command is a terminal (text-screen) program."""
+    if not argv:
+        return False
+    name = os.path.basename(argv[0])
+    if name in TERMINAL_PROGRAMS:
+        return True
+    if name in ("emacs", "emacsclient"):
+        return any(a in ("-nw", "-t", "--tty", "--no-window-system") for a in argv[1:])
+    editor = os.environ.get("EDITOR", "").split()
+    return bool(editor) and name == os.path.basename(editor[0])
+
+
+def terminal_editor() -> Optional[list[str]]:
+    """argv for a text editor that runs in this terminal: $EDITOR, else the first one installed."""
+    for var in ("EDITOR", "VISUAL"):
+        parts = os.environ.get(var, "").split()
+        if parts and (var == "EDITOR" or needs_terminal(parts)) and shutil.which(parts[0]):
+            return parts
+    name = tool("fresh", "micro", "nano", "nvim", "vim", "vi")
+    return [name] if name else None
+
+
 def tool(*names: str) -> Optional[str]:
     """First of these programs that is installed here (or that the host provides from a container)."""
     for n in names:
@@ -114,7 +151,9 @@ def diagnose() -> list[str]:
     lines += [f"Desktop:          {os.environ.get('XDG_CURRENT_DESKTOP') or '(unset)'}",
               f"Display:          WAYLAND_DISPLAY={os.environ.get('WAYLAND_DISPLAY') or '-'}  "
               f"DISPLAY={os.environ.get('DISPLAY') or '-'}",
-              f"D-Bus session:    {'yes' if os.environ.get('DBUS_SESSION_BUS_ADDRESS') else 'NO (openers need it)'}"]
+              f"Graphical apps:   {'yes' if has_display() else 'NO (no display, e.g. over SSH): files open in the terminal editor'}",
+              f"Terminal editor:  {' '.join(terminal_editor() or []) or 'none (set $EDITOR or install nano)'}",
+              f"D-Bus session:   {'yes' if os.environ.get('DBUS_SESSION_BUS_ADDRESS') else 'NO (openers need it)'}"]
     found = [" ".join(c[:-1]) for c in system_open_candidates("/")]
     lines.append("Openers tried:    " + (", ".join(found) if found else "NONE found: install xdg-utils"))
     for label, names in (("Clipboard tool", ("wl-copy", "xclip")),

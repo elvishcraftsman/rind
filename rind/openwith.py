@@ -97,6 +97,22 @@ def mime_of(path: Path) -> str:
     return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
 
 
+def is_text(path: Path) -> bool:
+    """A file a text editor can open: empty, or its start has no NUL bytes and decodes as UTF-8."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(8192)
+    except OSError:
+        return False
+    if b"\0" in head:
+        return False
+    try:
+        head.decode("utf-8")
+        return True
+    except UnicodeDecodeError as e:
+        return e.start >= len(head) - 3  # only a character cut off at the end of the sample
+
+
 def _handles(app: DesktopApp, mime: str) -> bool:
     if mime in app.mimes:
         return True
